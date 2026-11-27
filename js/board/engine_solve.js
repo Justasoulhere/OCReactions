@@ -131,7 +131,7 @@ function solve(m, text, opt = {}) {
   let all = stages.map(RP.stageCtx);
   let cur = m.clone(); const steps = [], titles = [], why = [], tags = [], used = []; let extra = [], minor = []; const extraAll = []; const notes = []; let more = null, eqInfo = null;
   if (RO.added.length) notes.push(m.atoms.size && RO.added.length && !RO.emptyStart ? `Read ${RO.added.map(x => '"' + x + '"').join(', ')} as ${RO.added.length > 1 ? 'molecules' : 'a molecule'} reacting with the drawn one` : `Nothing was drawn: "${RO.added[0]}" is used as the starting molecule`);
-  let multi = cur.frags().length > 1; let carry = [];
+  let multi = cur.frags().length > 1; let carry = []; let posAny = false;
   for (let k = 0; k < all.length; k++) {
     let ctx = all[k];
     /* "NaOH then I₂" on a methyl ketone / methyl carbinol is one haloform step */
@@ -186,6 +186,7 @@ function solve(m, text, opt = {}) {
     if (reps.length > 1) { const ts = [...new Set(reps.map(x => x.title))]; title = ts.length === 1 ? `${ts[0]} (×${reps.length})` : ts.join(', then '); }
     if (n > 1) why.push(`${n} equivalents reacted`);
     if (eq != null && eq !== Infinity && n < lim) why.push(`Only ${n} equivalent${n > 1 ? 's' : ''} can react here; the rest stays unused`);
+    if (o.positive) posAny = true;
     titles.push(title); used.push(rec); const last = reps[reps.length - 1]; extra = last.extra || []; for (const x of reps) extraAll.push(...(x.extra || [])); minor = (reps.length > 1 ? last.minor : o.minor) || [];
     if (k === 0 && carry.length) { const hv = x => [...x.atoms.values()].filter(a => a.el !== 'H').length; if (hv(p) > hv(cur) + 1) carry = []; }
     cur = p;
@@ -198,7 +199,7 @@ function solve(m, text, opt = {}) {
       if (o && o.product && !o.none) { steps.push(...o.steps.map(s => Object.assign({}, s, { text: s.text }))); if (o.steps.length) steps[steps.length - 1] = Object.assign({}, steps[steps.length - 1], { text: (steps[steps.length - 1].text || '') + ' The aqueous acid work-up also removes the ketal protecting group: the C=O is back.' }); cur = o.product; titles.push('deprotection'); why.push('The ketal protected the C=O during the step that would otherwise have attacked it'); } } }
   let ok = true; try { ok = C.isValid(cur); } catch (e) { ok = false; }
   const exA = []; { const seen = new Set(); for (const x of extraAll) { let kk = null; try { kk = C.canon(x); } catch (e) { kk = null; } if (kk && !seen.has(kk)) { seen.add(kk); exA.push(x); } } }
-  return { status: ok ? 'ok' : 'error', product: cur, extra, extraAll: exA, minor, steps, titles, title: titles.join(', then '), why: [...new Set(why.concat(notes))], tags, recipes: used, unknown: P.unknown, more, eq: eqInfo };
+  return { status: ok ? 'ok' : 'error', product: cur, extra, extraAll: exA, minor, steps, titles, title: titles.join(', then '), why: [...new Set(why.concat(notes))], tags, recipes: used, unknown: P.unknown, more, eq: eqInfo, positive: posAny || undefined };
 }
 function ways(m, product, skip) {
   const want = key(product); if (!want) return [];

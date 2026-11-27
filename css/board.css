@@ -289,3 +289,20 @@ html[data-theme=light] .bx-can,html[data-theme=snow] .bx-can{background-color:va
   .bx.mv-big .bx-mv{right:16px}
   .bx-smi{display:none}
 }
+
+/* run 41: "+" signs joining compounds, the type-a-reactant box, phone structure box */
+.bx-plus path{stroke:var(--mb);stroke-width:2.4;stroke-linecap:round;fill:none}
+.bx-plus.lone path{opacity:.55;stroke-dasharray:3 3}
+.bx-plus .hit{fill:transparent}
+.bx-addr{display:flex;align-items:center;gap:6px;margin-left:8px}
+.bx-addr input{width:210px;height:28px;padding:0 9px;border-radius:8px;border:1px solid var(--line);background:var(--bg);color:var(--ink);font:13px var(--font)}
+.bx-addr input:focus{outline:2px solid color-mix(in oklch,var(--acc) 55%,transparent);outline-offset:0}
+.bx-mvs{touch-action:none}
+@media (max-width:760px){
+  .bx-ctx{flex-wrap:wrap;height:auto;row-gap:6px;padding-top:6px;padding-bottom:6px}
+  .bx-right{flex-wrap:wrap;width:100%;justify-content:flex-start;gap:6px}
+  .bx-smi{display:flex!important;flex:1 1 100%;width:auto!important;order:-1}
+  .bx-smi input{flex:1;min-width:0}
+  .bx-addr{flex:1 1 100%;margin-left:0}.bx-addr input{flex:1;width:auto}
+  .bx-t{min-width:40px;min-height:40px}
+}

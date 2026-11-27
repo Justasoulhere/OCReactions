@@ -162,7 +162,7 @@ const hydrate = root => { for (const c of root.querySelectorAll('.card,.mini')) 
 function cardHTML(r) {
   const t = r.tags;
   const badges = [...(t.mt || []).slice(0, 2), ...(t.int || []).filter(x => x !== 'none').slice(0, 1)].map(x => `<span class="tagx">${esc(pv(x))}</span>`).join('');
-  return `<article class="card" tabindex="0" data-id="${r.id}" style="--bar:${barCSS(r)}"><i class="bar"></i><div class="art"></div><h3>${fmt(title(r))}</h3><div class="chs">${esc(chLine(r))}</div><div class="tg">${badges}${r.ns ? `<span class="tagx">${r.ns} step${r.ns > 1 ? 's' : ''}</span>` : ''}</div></article>`;
+  return `<article class="card" tabindex="0" data-id="${r.id}" style="--bar:${barCSS(r)}"><i class="bar"></i><div class="art"></div><h3>${fmt(title(r))}</h3><div class="chs">${esc(chLine(r))}</div><div class="tg">${badges}${r.added ? '<span class="tagx">added</span>' : ''}${r.ns ? `<span class="tagx">${r.ns} step${r.ns > 1 ? 's' : ''}</span>` : ''}</div></article>`;
 }
 function miniHTML(r, note) { return `<div class="mini" tabindex="0" data-id="${r.id}"><div class="art"></div><h4>${fmt(title(r))}</h4><p>${esc(note || chLine(r))}</p></div>`; }
 function bindCards(root, idsFn) {
@@ -339,14 +339,17 @@ function renderTab() {
     const svg = ART.rx[r.id] || ''; const ex = ART.ex[r.id] || []; const canBoard = !!(window.Board && window.Board.canOpen && window.Board.canOpen(r) && window.BOARDCOV && window.BOARDCOV.has(r.id)); const bmode = window.BOARDCOV && window.BOARDCOV.get(r.id);
     const rg = rgChipsHTML(r);
     b.innerHTML = `<div class="rxv"><div class="rxv-main"><div class="rxv-stage" style="--nw:${Math.round(Math.min(natW(svg) * 1.7, 1000))}px">${svg}</div>
-      ${ex.length ? `<section class="rxv-ex"><h3>From class<span>${ex.length}</span><button class="lnk" data-tab="ex">${ex.length > 3 ? 'All ' + ex.length : 'Open'} ›</button></h3><div class="rxv-exs">${ex.slice(0, 3).map(s => `<button type="button" class="rxv-exi" data-tab="ex">${s}</button>`).join('')}</div></section>` : ''}</div>
-      <aside class="rxv-side">${factsHTML(r)}${rg ? `<div class="fact"><h5>Reagents</h5><div class="rxv-rg">${rg}</div></div>` : ''}
+      ${ex.length ? `<section class="rxv-ex"><h3>${r.exn || !r.exa ? 'From class' : 'Examples'}<span>${ex.length}</span><button class="lnk" data-tab="ex">${ex.length > 3 ? 'All ' + ex.length : 'Open'} ›</button></h3><div class="rxv-exs">${ex.slice(0, 3).map(s => `<button type="button" class="rxv-exi" data-tab="ex">${s}</button>`).join('')}</div></section>` : ''}</div>
+      <aside class="rxv-side">${r.about ? `<div class="fact"><h5>${r.added ? 'Added reaction' : 'About'}</h5><p>${esc(r.about)}</p></div>` : ''}${factsHTML(r)}${rg ? `<div class="fact"><h5>Reagents</h5><div class="rxv-rg">${rg}</div></div>` : ''}
       <div class="rxv-acts">${r.ns ? `<button type="button" class="btn sm" data-tab="mech">Watch the mechanism<span class="faint">${r.ns} step${r.ns > 1 ? 's' : ''}</span></button>` : ''}${canBoard ? `<button type="button" class="btn sm" data-act="board">Try it on the Board<span class="faint">${bmode === 'e' ? 'engine reproduces it' : bmode === 'd' ? 'the library differs: see why' : 'product from the library'}</span></button>` : ''}</div></aside></div>`;
   }
   else if (VW.tab === 'mech') renderStep();
   else if (VW.tab === 'ex') {
-    const ex = ART.ex[r.id] || [];
-    b.innerHTML = ex.length ? `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><span class="mute">Class questions recorded for this reaction.</span><span class="sp" style="flex:1"></span>${window.Study ? '<button class="btn sm" data-act="quizex">Quiz me on these</button>' : ''}</div><div class="exg">${ex.map(s => `<div class="exi">${s}</div>`).join('')}</div>` : '<div class="empty"><b>No examples yet</b>None were recorded for this reaction.</div>';
+    const ex = ART.ex[r.id] || []; const n0 = r.exn != null ? Math.min(r.exn, ex.length) : ex.length; const xa = r.exa || [];
+    const head = `<div style="display:flex;align-items:center;gap:10px;margin-bottom:12px"><span class="mute">${n0 ? 'Class questions recorded for this reaction' + (ex.length > n0 ? ', then more worked examples.' : '.') : 'Worked examples for this reaction.'}</span><span class="sp" style="flex:1"></span>${window.Study ? '<button class="btn sm" data-act="quizex">Quiz me on these</button>' : ''}</div>`;
+    const clsH = n0 ? `${ex.length > n0 ? `<h3 class="exh">From class<span>${n0}</span></h3>` : ''}<div class="exg">${ex.slice(0, n0).map(s => `<div class="exi">${s}</div>`).join('')}</div>` : '';
+    const addH = ex.length > n0 ? `<h3 class="exh">More examples (added)<span>${ex.length - n0}</span></h3><p class="mute exn">Standard textbook examples, each checked on the Board engine.</p><div class="exg">${ex.slice(n0).map((s, k) => `<div class="exi exa">${s}${xa[k] && xa[k][4] ? `<p class="exw">${esc(xa[k][4])}</p>` : ''}${xa[k] && window.Board ? `<button type="button" class="btn sm exb" data-act="exboard" data-k="${k}">Try on Board</button>` : ''}</div>`).join('')}</div>` : '';
+    b.innerHTML = ex.length ? head + clsH + addH : '<div class="empty"><b>No examples yet</b>None were recorded for this reaction.</div>';
   } else {
     const rel = related(r);
     const sec = (h, list, note) => list.length ? `<section><h3>${h}<span>${list.length}</span></h3><div class="minis">${list.map(x => Array.isArray(x) ? miniHTML(x[0], 'shares ' + x[1]) : miniHTML(x, note && note(x))).join('')}</div></section>` : '';
@@ -360,7 +363,8 @@ function renderTab() {
 }
 function renderStep() {
   const r = BY.get(VW.ids[VW.i]); const b = $('#vwb'); const n = r.ns; const cam = localStorage.getItem('ocr3-camera') || 'slide';
-  if (!n) { b.innerHTML = '<div class="empty"><b>No mechanism for this one</b>It is a fact to remember rather than a mechanism to push.</div>'; return; }
+  if (!n) { b.innerHTML = r.nomech ? `<div class="empty"><b>No arrows to push here</b>${esc(r.nomech)}</div>` : '<div class="empty"><b>No mechanism for this one</b>It is a fact to remember rather than a mechanism to push.</div>'; return; }
+  const capK = r.mt && r.mt.t ? (r.mt.t[Math.min(VW.step, n - 1)] || '') : ''; const capH = capK ? `<p class="mcap">${esc(capK)}</p>` : '';
   const k = Math.min(VW.step, n - 1); const steps = ART.ms[r.id] || []; const svg = steps[k] || '';
   const oldK = VW.prevStep != null ? Math.min(VW.prevStep, n - 1) : null;
   const nav = `<div class="mnav"><span class="stepno">Step ${k + 1} of ${n}</span><div class="dots">${Array.from({ length: n }, (_, i) => `<button data-step="${i}" class="${i === k ? 'on' : ''}${i < k ? ' past' : ''}" aria-label="Step ${i + 1}"></button>`).join('')}</div>
@@ -368,10 +372,10 @@ function renderStep() {
   let st = $('.mstage', b);
   const moving = cam === 'slide' && oldK != null && oldK !== k && st && SET.motion() && st.querySelector('.mv-layer.cur');
   if (!moving) {
-    b.innerHTML = `${r.std ? '<div class="banner">Standard mechanism, not traced from the library.</div>' : ''}<div class="mstage"><div class="mv-layer cur">${svg.replace("class='step'", "class='step anim'")}</div></div>${nav}`;
+    b.innerHTML = `${r.std ? '<div class="banner">Standard textbook mechanism.</div>' : ''}<div class="mstage"><div class="mv-layer cur">${svg.replace("class='step'", "class='step anim'").replace("class='step rx'", "class='step rx anim'")}</div></div>${capH}${nav}`;
     return;
   }
-  b.querySelector('.mnav').outerHTML = nav;
+  b.querySelector('.mnav').outerHTML = nav; { const cp = b.querySelector('.mcap'); if (cp) cp.textContent = capK; }
   for (const x of [...st.querySelectorAll('.mv-layer:not(.cur)')]) x.remove();
   const old = st.querySelector('.mv-layer.cur'); old.classList.remove('cur'); old.classList.add('old');
   old.getAnimations({ subtree: true }).forEach(a => a.finish());
@@ -411,6 +415,7 @@ VW.el.addEventListener('click', e => {
   else if (act === 'sprev') stepGo(-1); else if (act === 'snext') stepGo(1); else if (act === 'replay') { VW.prevStep = null; const st = $('.mstage', VW.el); if (st) st.remove(); renderStep(); }
   else if (act === 'board') { closeViewer(); go('board'); window.Board.openReaction(r); }
   else if (act === 'quizex') { closeViewer(); go('study'); window.Study.quizReaction(r.id); }
+  else if (act === 'exboard') { const x = (r.exa || [])[+a.dataset.k]; if (x) { closeViewer(); go('board'); window.Board.openCase(x[1], x[2]); } }
   else if (act === 'rg') { const k = a.dataset.k; closeViewer(); go('reagents'); VIEWS.reagents.select(k); }
 });
 
@@ -591,4 +596,5 @@ document.addEventListener('keydown', e => {
 window.App = { D, R, BY, ART, S, $, $$, esc, fmt, norm, title, chLine, chText, chName, prim, clsOf, kcol, CLS, FGL, pv, RGI, RGL, rgKeysOf, VIEWS, MOUNTED, go, openViewer, toast, rdkit, filtered, cardHTML, miniHTML, hydrate, bindCards, natW, debounce, bondSw, inkTabs };
 setTheme(document.documentElement.dataset.theme || 'dark'); document.documentElement.dataset.motion = localStorage.getItem('ocr3-motion') === 'reduced' ? 'reduced' : 'full';
 window.addEventListener('DOMContentLoaded', () => { go((location.hash || '#reactions').slice(1)); if (document.fonts) document.fonts.ready.then(inkTabs); });
+window.OCR = { openViewer: (id, tab) => openViewer(id, [id], { tab }), go };
 })();

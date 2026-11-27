@@ -211,10 +211,10 @@ function badText(m, bad) {
 /* ---------------- history ---------------- */
 /* an arrow reacts one source: { f: [atom ids] } = the drawn compound(s) holding those atoms, { a: arrowId } = that arrow's product */
 function arrowObj(reagent, id, src) { return { id: id || ('r' + (S.nextId++)), reagent: reagent || '', src: src ? JSON.parse(JSON.stringify(src)) : null, res: null, key: '', parts: [], x1: 0, x2: 0, y: 0, srcMol: null, conn: null }; }
-function snapshot() { return { mol: S.mol.clone(), chain: S.chain.map(c => ({ id: c.id, reagent: c.reagent, src: c.src ? JSON.parse(JSON.stringify(c.src)) : null, forceLib: !!c.forceLib })), active: S.active }; }
+function snapshot() { return { mol: S.mol.clone(), chain: S.chain.map(c => ({ id: c.id, reagent: c.reagent, src: c.src ? JSON.parse(JSON.stringify(c.src)) : null, forceLib: !!c.forceLib })), active: S.active, plus: (S.plus || []).map(p => ({ id: p.id, x: p.x, y: p.y })) }; }
 function pushUndo() { S.undo.push(snapshot()); if (S.undo.length > 120) S.undo.shift(); S.redo.length = 0; }
 function restoreSnap(s) {
-  S.mol = s.mol; S.chain = s.chain.map(c => { const a = arrowObj(c.reagent, c.id, c.src); a.forceLib = c.forceLib; return a; }); S.active = clamp(s.active, -1, S.chain.length - 1);
+  S.mol = s.mol; S.plus = (s.plus || []).map(p => ({ id: p.id, x: p.x, y: p.y })); S.chain = s.chain.map(c => { const a = arrowObj(c.reagent, c.id, c.src); a.forceLib = c.forceLib; return a; }); S.active = clamp(s.active, -1, S.chain.length - 1);
   S.sel.a.clear(); S.sel.b.clear(); closeEditors(true); changed({ noFlight: true });
 }
 function undo() { const s = S.undo.pop(); if (!s) { toast('Nothing to undo'); return; } S.redo.push(snapshot()); restoreSnap(s); }
@@ -269,9 +269,9 @@ function solveAll() {
       if (!p || pi > i || !p.res || p.res.status !== 'ok') { ar.res = { status: 'nosrc', parent: pi }; ar.key = ''; continue; }
       src = (p.st && p.st.disp) || p.res.product;
     } else {
-      const hit = fragHit(ar.src, fr);
-      if (!hit.length) { ar.res = { status: 'nomol' }; ar.key = ''; continue; }
-      const ids = hit.flat(); ar.src.f = ids;
+      const hit0 = fragHit(ar.src, fr);
+      if (!hit0.length) { ar.res = { status: 'nomol' }; ar.key = ''; continue; }
+      ar.src.f = hit0.flat(); const ids = plusExpand(hit0).flat();
       const bad = an ? an.bad.filter(id => ids.includes(id)) : [];
       if (bad.length) { ar.res = { status: 'invalid', reason: badText(S.mol, bad) }; ar.key = ''; continue; }
       src = ids.length === S.mol.atoms.size ? S.mol : S.mol.sub(ids);
@@ -387,16 +387,18 @@ function layoutScheme() {
   const fr = has ? S.mol.frags() : [];
   /* one box per drawn compound (atom positions + room for labels) */
   S.fragBox = fr.map(ids => { let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const id of ids) { const a = S.mol.atoms.get(id); x0 = Math.min(x0, a.x); y0 = Math.min(y0, a.y); x1 = Math.max(x1, a.x); y1 = Math.max(y1, a.y); } return { ids, box: [x0 - 18, y0 - 16, x1 + 18, y1 + 16] }; });
+  S.pg = plusGroups(S.fragBox);
   const b0 = S.L0 ? S.L0.box : [-30, -20, 30, 20];
-  const box = b0.slice(); const occ = S.fragBox.map(f => f.box);
+  const box = b0.slice(); const occ = S.fragBox.map(f => f.box); for (const p of S.plus || []) occ.push([p.x - 13, p.y - 13, p.x + 13, p.y + 13]);
   const grow = b => { box[0] = Math.min(box[0], b[0]); box[1] = Math.min(box[1], b[1]); box[2] = Math.max(box[2], b[2]); box[3] = Math.max(box[3], b[3]); };
+  for (const p of S.plus || []) grow([p.x - 13, p.y - 13, p.x + 13, p.y + 13]);
   const hitAny = (r, skip) => occ.some(o => o !== skip && r[0] < o[2] && r[2] > o[0] && r[1] < o[3] && r[3] > o[1]);
   const kids = new Map();
   S.chain.forEach((ar, i) => {
     if (!ar.src) ar.src = defaultSrc(i);
     let sb = null;
     if (ar.src.a != null) { const p = arrowById(ar.src.a); const q = p && p.parts && p.parts.find(x => x.main); sb = q ? q.box : p ? (p.slot || p.box) : null; }
-    else { const want = new Set(ar.src.f); const bs = S.fragBox.filter(f => f.ids.some(id => want.has(id))).map(f => f.box); if (bs.length) sb = [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))]; }
+    else { const want0 = new Set(ar.src.f); const want = new Set(plusExpand(S.fragBox.filter(f => f.ids.some(id => want0.has(id))).map(f => f.ids)).flat()); const bs = S.fragBox.filter(f => f.ids.some(id => want.has(id))).map(f => f.box); if (bs.length) sb = [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))]; }
     if (!sb) sb = b0;
     const kk = ar.src.a != null ? 'a' + ar.src.a : 'f' + Math.min(...ar.src.f); const k = kids.get(kk) || 0; kids.set(kk, k + 1);
     const r = ar.res; const lw = textW(ar.reagent || 'reagent', 15.5); const tw = r && r.status === 'ok' ? textW(shortTitle(r.title), 11.5) : 0;
@@ -475,7 +477,7 @@ function drawAll() { layoutScheme(); drawMol(); drawScheme(); drawHL(); placeOve
 function drawMol() {
   const g = S.Lg.mol; if (!g) return;
   if (S.morph) return; // tidy animation owns this layer
-  g.innerHTML = S.L0 ? Render.svgMol(S.L0, { cls: 'mol' }) : '';
+  g.innerHTML = (S.L0 ? Render.svgMol(S.L0, { cls: 'mol' }) : '') + plusSVG();
   const an = analysis(S.mol); let w = '';
   if (an) for (const id of an.bad) { const a = S.mol.atoms.get(id); w += `<circle class="bx-bad" cx="${f1(a.x)}" cy="${f1(a.y)}" r="15"/>`; }
   S.Lg.warn.innerHTML = w;
@@ -572,6 +574,7 @@ function pickBond(wx, wy) {
 function pick(wx, wy) {
   const a = pickAtom(wx, wy); if (a) return { k: 'atom', id: a.id };
   const b = pickBond(wx, wy); if (b) return { k: 'bond', id: b.id };
+  const pl = pickPlus(wx, wy); if (pl) return { k: 'plus', id: pl.id };
   for (let i = 0; i < S.chain.length; i++) {
     const ar = S.chain[i];
     if (wx >= ar.x1 - 8 && wx <= ar.x2 + 8 && wy >= ar.y - 34 && wy <= ar.y + 18) return { k: 'arrow', i };
@@ -594,12 +597,14 @@ function deleteHovered() {
   const h = S.hover; if (!h) return false;
   if (h.k === 'atom' || h.k === 'bond') { pushUndo(); if (h.k === 'atom') { const nb = S.mol.nbrs(h.id); S.mol.removeAtom(h.id); dropLoneCarbons(nb); } else { const b = S.mol.bonds.get(h.id); S.mol.removeBond(h.id); if (b) dropLoneCarbons([b.a, b.b]); } S.hover = null; pruneSel(); changed(); return true; }
   if (h.k === 'arrow') { removeArrow(h.i); return true; }
+  if (h.k === 'plus') { removePlus(h.id); return true; }
   return false;
 }
 function eraseAt(wx, wy) {
   const G = S.g; const h = pick(wx, wy); if (!h) return;
   if (h.k === 'arrow' || h.k === 'prod') { if (!G.did && !G.moved) removeArrow(h.i); return; }
   if (!G.did) { pushUndo(); G.did = true; }
+  if (h.k === 'plus') { S.plus = S.plus.filter(p => p.id !== h.id); S.hover = null; layoutScheme(); drawMol(); drawScheme(); drawHL(); updateStatus(); return; }
   if (h.k === 'atom') { const nb = S.mol.nbrs(h.id); S.mol.removeAtom(h.id); dropLoneCarbons(nb); }
   else { const b = S.mol.bonds.get(h.id); S.mol.removeBond(h.id); if (b) dropLoneCarbons([b.a, b.b]); }
   pruneSel(); S.hover = null; layoutScheme(); drawMol(); drawScheme(); drawHL(); updateStatus();
@@ -620,7 +625,7 @@ function srcNear(wx, wy, reach = 120) {
 function autoSrc() {
   const sf = selFrags(); if (sf) return { f: sf.flat() };
   const act = S.chain[S.active]; if (act && act.res && act.res.status === 'ok') return { a: act.id };
-  const fr = S.mol.frags(); const used = new Set(S.chain.filter(a => a.src && a.src.f).flatMap(a => a.src.f));
+  const fr = S.mol.frags(); layoutScheme(); const used = new Set(plusExpand(fr.filter(c => S.chain.some(a => a.src && a.src.f && c.some(id => a.src.f.includes(id))))).flat());
   const free = fr.find(c => !c.some(id => used.has(id))); if (free) return { f: free };
   const last = S.chain[S.chain.length - 1]; if (last && last.res && last.res.status === 'ok') return { a: last.id };
   return fr.length ? { f: fr[0] } : null;
@@ -645,6 +650,7 @@ function setActive(i) { if (S.active === i) return; S.active = i; drawScheme(); 
 /* ---------------- pointer ---------------- */
 function onDown(e) {
   if (e.target.closest('.bx-edit,.bx-pill,.bx-empty button,.bx-help')) return;
+  if (touchDown(e)) return;
   if (S.editing) closeEditors();
   S.can.focus({ preventScroll: true });
   const [wx, wy] = toWorld(e.clientX, e.clientY);
@@ -665,6 +671,11 @@ function onDown(e) {
     if (!h || h.k === 'atom') S.g = { ...base, k: 'click', fn: () => openLabelEditor(target, target == null ? { x: wx, y: wy } : null) };
     return;
   }
+  if (h && h.k === 'plus') {
+    if (T === 'erase') { pushUndo(); S.plus = S.plus.filter(p => p.id !== h.id); changed({ noFlight: true }); return; }
+    const p = S.plus.find(q => q.id === h.id); if (p) { S.g = { ...base, k: 'pmove', id: p.id, x0: p.x, y0: p.y, wx0: wx, wy0: wy, tool: T }; return; }
+  }
+  if (T === 'plus') { S.g = { ...base, k: 'click', fn: () => placePlus(wx, wy) }; return; }
   if (h && h.k === 'arrow') { if (T === 'erase') { removeArrow(h.i); return; } S.g = { ...base, k: 'click', fn: () => { setActive(h.i); openReagentEditor(h.i); } }; return; }
   if (h && h.k === 'prod' && T !== 'arrow') { S.g = { ...base, k: 'click', fn: () => setActive(h.i) }; return; }
   if (T === 'select') {
@@ -672,9 +683,12 @@ function onDown(e) {
       const set = h.k === 'atom' ? S.sel.a : S.sel.b; const was = set.has(h.id);
       if (!was && !e.shiftKey) { S.sel.a.clear(); S.sel.b.clear(); }
       if (!was) set.add(h.id);
+      /* a finger on an unselected atom or bond drags its whole compound */
+      if (!was && e.pointerType === 'touch') { const fr = fragAt(h.k === 'atom' ? h.id : (S.mol.bonds.get(h.id) || {}).a); if (fr) { for (const id of fr) S.sel.a.add(id); for (const bd of S.mol.bonds.values()) if (S.sel.a.has(bd.a) && S.sel.a.has(bd.b)) S.sel.b.add(bd.id); } }
       const ids = moveSet(); const orig = new Map(ids.map(id => { const a = S.mol.atoms.get(id); return [id, [a.x, a.y]]; }));
       S.g = { ...base, k: 'move', ids, orig, wx0: wx, wy0: wy, hit: h, was, shift: e.shiftKey }; drawHL(); updateStatus(); return;
     }
+    if (e.pointerType === 'touch') { S.g = { ...base, k: 'pan', vx: S.view.x, vy: S.view.y }; S.can.classList.add('panning'); return; }
     S.g = { ...base, k: 'marq', x0: wx, y0: wy, x1: wx, y1: wy, shift: e.shiftKey }; return;
   }
   if (T === 'bond') {
@@ -704,6 +718,7 @@ function bondEnd(G, wx, wy, e) {
 }
 let hovRaf = 0, lastPt = null;
 function onMove(e) {
+  if (touchMove(e)) return;
   const G = S.g; lastPt = [e.clientX, e.clientY];
   if (!G) { if (!hovRaf) hovRaf = raf(() => { hovRaf = 0; if (lastPt && !S.g) { const [x, y] = toWorld(lastPt[0], lastPt[1]); hoverAt(x, y); } }); return; }
   const [wx, wy] = toWorld(e.clientX, e.clientY);
@@ -718,6 +733,7 @@ function onMove(e) {
     if (G.ids.length < S.mol.atoms.size) for (const id of G.ids) { const a = S.mol.atoms.get(id); const t = nearAtom(a.x, a.y, BL * .3, still); if (t) { G.merge = [id, t.id]; break; } }
     layoutScheme(); drawMol(); drawScheme(); drawHL(); placeOverlays(); return;
   }
+  if (G.k === 'pmove') { const p = S.plus.find(q => q.id === G.id); if (!p) return; if (!G.undone) { pushUndo(); G.undone = true; } p.x = G.x0 + wx - G.wx0; p.y = G.y0 + wy - G.wy0; layoutScheme(); drawMol(); drawScheme(); drawHL(); placeOverlays(); return; }
   if (G.k === 'marq') { G.x1 = wx; G.y1 = wy; drawHL(); return; }
   if (G.k === 'bond') { const end = bondEnd(G, wx, wy, e); S.ghost = { k: 'bond', x1: G.x, y1: G.y, x2: end.x, y2: end.y, dot: end.id == null }; drawHL(); return; }
   if (G.k === 'chain') { S.ghost = { k: 'chain', x: G.x, y: G.y, pts: chainPts(G.x, G.y, wx, wy, G.from) }; drawHL(); return; }
@@ -725,10 +741,12 @@ function onMove(e) {
   if (G.k === 'arrow') { G.cx = wx; G.cy = wy; drawScheme(); return; }
 }
 function onUp(e) {
+  if (touchUp(e)) { S.can.classList.remove('panning'); return; }
   const G = S.g; if (!G) return; S.g = null; S.can.classList.remove('panning');
   try { S.can.releasePointerCapture(e.pointerId); } catch (_) { }
   const [wx, wy] = toWorld(e.clientX, e.clientY); const m = S.mol;
   if (G.k === 'click') { if (!G.moved) G.fn(); }
+  else if (G.k === 'pmove') { if (G.moved) changed({ noFlight: true }); else if (G.tool === 'plus') removePlus(G.id); }
   else if (G.k === 'move') {
     if (G.moved) { if (G.merge) { mergeAtoms(G.merge[1], G.merge[0]); S.sel.a.delete(G.merge[0]); pruneSel(); changed(); } else { drawAll(); } }
     else { const set = G.hit.k === 'atom' ? S.sel.a : S.sel.b; if (G.shift) { if (G.was) set.delete(G.hit.id); } else { S.sel.a.clear(); S.sel.b.clear(); set.add(G.hit.id); } drawHL(); updateStatus(); }
@@ -772,7 +790,7 @@ function hoverAt(wx, wy) {
   S.ghost = null; const T = S.tool;
   if (T === 'ring' && (!h || h.k === 'atom' || h.k === 'bond')) { const n = S.ringType === 'benz' ? 6 : +S.ringType; try { S.ghost = { k: 'ring', pts: ringGeom(n, ringAnchor(h, wx, wy)) }; } catch (e) { S.ghost = null; } }
   if ((T === 'bond' || T === 'chain') && h && h.k === 'atom') { const a = S.mol.atoms.get(h.id); const th = sproutAngle(S.mol, h.id, T === 'bond' ? S.bondType : 'single'); S.ghost = { k: 'bond', x1: a.x, y1: a.y, x2: a.x + BL * Math.cos(th), y2: a.y + BL * Math.sin(th), dot: true }; }
-  const cur = !h ? (T === 'select' ? 'default' : T === 'erase' ? 'cell' : 'crosshair') : (h.k === 'arrow' || h.k === 'prod') ? 'pointer' : T === 'select' ? 'move' : T === 'erase' ? 'cell' : 'crosshair';
+  const cur = !h ? (T === 'select' ? 'default' : T === 'erase' ? 'cell' : 'crosshair') : (h.k === 'arrow' || h.k === 'prod') ? 'pointer' : h.k === 'plus' ? (T === 'erase' ? 'cell' : 'move') : T === 'select' ? 'move' : T === 'erase' ? 'cell' : 'crosshair';
   S.can.style.cursor = S.space ? 'grab' : cur;
   drawHL(); if (!prev !== !h || (prev && h && (prev.k !== h.k || prev.id !== h.id))) updateStatus();
 }
@@ -839,6 +857,7 @@ function onKey(e) {
   if (S.tool === 'ring' && /^[1-8]$/.test(k) && k !== '2') { S.ringType = k === '1' ? 'benz' : k; renderCtx(); hoverAgain(); return; }
   if (S.tool === 'bond' && /^[1-3]$/.test(k)) { S.bondType = ['single', 'double', 'triple'][+k - 1]; renderCtx(); return; }
   if (S.tool === 'bond' && (lk === 'w' || lk === 'h')) { S.bondType = lk === 'w' ? 'wedge' : 'hash'; renderCtx(); return; }
+  if (k === '+' || k === '=') { setTool('plus'); return; }
   if (lk === 'f') { fitView(); return; }
   if (TOOLKEYS[lk]) { setTool(TOOLKEYS[lk]); return; }
 }
@@ -929,13 +948,13 @@ function placeOverlays() {
 /* ---------------- structure-wide actions ---------------- */
 function loadSmiles(smi, o = {}) {
   if (!S.rd) { S.pending = () => loadSmiles(smi, o); return false; }
-  let m = null; try { m = Chem.fromSmilesMB(smi, BL); } catch (e) { m = null; }
-  if (!m || !m.atoms.size) { toast('Could not read that structure'); return false; }
+  const R = readBoardInput(smi); let m = R && !R.bad ? R.mol : null; const plus = R && !R.bad ? R.plus : [];
+  if (!m || !m.atoms.size) { toast(R && R.bad ? `Could not read “${R.bad}”: try a SMILES or a name like acetone` : 'Could not read that structure'); return false; }
+  if (o.add && S.mol.atoms.size) { if (o.undo !== false) pushUndo(); const b = S.scheme ? S.scheme.box : null; const mb = m.bbox(); if (b) for (const p of plus) S.plus.push({ id: p.id, x: p.x + (b[0] + 40) - mb.x0, y: p.y + (b[3] + 70) - mb.y0 }); addCompound(m); return true; }
   const xs = [...m.atoms.values()]; const cx = (Math.min(...xs.map(a => a.x)) + Math.max(...xs.map(a => a.x))) / 2, cy = (Math.min(...xs.map(a => a.y)) + Math.max(...xs.map(a => a.y))) / 2;
-  for (const a of xs) { a.x -= cx; a.y -= cy; }
+  for (const a of xs) { a.x -= cx; a.y -= cy; } for (const p of plus) { p.x -= cx; p.y -= cy; }
   if (o.undo !== false && (S.mol.atoms.size || S.chain.length)) pushUndo();
-  if (o.add && S.mol.atoms.size) { addCompound(m); return true; }
-  S.mol = m; S.sel.a.clear(); S.sel.b.clear(); closeEditors(true);
+  S.mol = m; S.plus = plus; S.sel.a.clear(); S.sel.b.clear(); closeEditors(true);
   S.chain = []; (o.reagents || []).forEach((r, j) => S.chain.push(arrowObj(r, null, j ? { a: S.chain[j - 1].id } : { f: [...m.atoms.keys()] }))); S.active = S.chain.length ? 0 : -1;
   changed({ noFlight: !o.flight, fast: true }); fitView(o.anim !== false, 1.75);
   return true;
@@ -994,7 +1013,7 @@ function duplicateSel() {
   pushUndo(); const sub = S.mol.sub(fr.flat()); addCompound(sub); toast('Duplicated · draw an arrow from the copy to try another reagent');
 }
 function clearArrows() { if (!S.chain.length) { toast('No arrows to clear'); return; } pushUndo(); S.chain = []; S.active = -1; closeEditors(true); changed({ noFlight: true }); toast('Arrows cleared, structures kept · Ctrl+Z brings them back'); }
-function clearBoard() { if (!S.mol.atoms.size && !S.chain.length) return; pushUndo(); S.mol = new Chem.Mol(); S.chain = []; S.active = -1; S.sel.a.clear(); S.sel.b.clear(); closeEditors(true); changed({ noFlight: true }); toast('Board cleared · Ctrl+Z brings it back'); }
+function clearBoard() { if (!S.mol.atoms.size && !S.chain.length) return; pushUndo(); S.mol = new Chem.Mol(); S.plus = []; S.chain = []; S.active = -1; S.sel.a.clear(); S.sel.b.clear(); closeEditors(true); changed({ noFlight: true }); toast('Board cleared · Ctrl+Z brings it back'); }
 let smiT = 0;
 function scheduleSmiles() { clearTimeout(smiT); smiT = setTimeout(updateSmilesField, 220); }
 function updateSmilesField() {
@@ -1027,7 +1046,7 @@ function mvTargets(r, src) {
   return T;
 }
 function mvSvg() { return S.el && S.el.querySelector('.bx-mvs'); }
-function mvSet(r, src) { if (MV.res === r) return; mvStop(); MV.res = r; MV.T = mvTargets(r, src); MV.i = 0; MV.shown = null; MV.box = null; mvPaint(0, false); }
+function mvSet(r, src) { if (MV.res === r) return; mvStop(); MV.z = { k: 1, x: 0, y: 0 }; MV.res = r; MV.T = mvTargets(r, src); MV.i = 0; MV.shown = null; MV.box = null; mvPaint(0, false); }
 function mvStep(d) { if (MV.res && MV.res.fromLib) { NM.i += d; nmPaint(); return; } if (!MV.res) return; mvStop(); mvGo(MV.i + d); }
 function mvGo(i, anim = true) { if (!MV.res) return; i = clamp(i, 0, MV.T.length - 1); if (i === MV.i && MV.shown) return; const from = MV.i; MV.i = i; mvPaint(i, anim, from); }
 function mvStop() { MV.playing = false; clearTimeout(MV.timer); const b = S.el && S.el.querySelector('[data-mv=play]'); if (b) b.classList.remove('on'); }
@@ -1041,7 +1060,7 @@ function mvPlay() {
 const keepOf = T => { const k = new Set(); for (const a of (T && T.arrows) || []) { for (const id of a.s) k.add(id); for (const id of a.t) k.add(id); } return k; };
 function layK(m, keep) { return Render.layout(m, { BL, fs: FS, keepH: keep }); }
 function stBox(T) { const L = layK(T.mol, keepOf(T)); const ar = T.arrows.length ? Render.drawArrows(L, T.arrows) : null; return { L, ar, box: ar ? ar.box : L.box }; }
-function setVB(b) { const s = mvSvg(); if (!s) return; const p = 26; s.setAttribute('viewBox', `${f1(b[0] - p)} ${f1(b[1] - p)} ${f1(b[2] - b[0] + p * 2)} ${f1(b[3] - b[1] + p * 2)}`); }
+function setVB(b) { const s = mvSvg(); if (!s) return; const p = 26; let x = b[0] - p, y = b[1] - p, w = b[2] - b[0] + p * 2, h = b[3] - b[1] + p * 2; const z = MV.z; if (z && z.k > 1.001) { const cx = x + w / 2 + z.x, cy = y + h / 2 + z.y; w /= z.k; h /= z.k; x = cx - w / 2; y = cy - h / 2; } MV.vb = [x, y, w, h]; s.setAttribute('viewBox', `${f1(x)} ${f1(y)} ${f1(w)} ${f1(h)}`); }
 function haloSvg(L, T) {
   const hs = []; const put = (set, cls) => { if (!set || !set.size || set.size > 24) return; for (const id of set) { const a = L.atoms.get(id); if (a) hs.push(`<circle class="${cls}" cx="${f1(a.x)}" cy="${f1(a.y)}" r="${(BL * 0.38).toFixed(1)}"/>`); } };
   if (!T.arrows.length) { put(T.hl, 'hlo'); if (!T.hl || !T.hl.size) put(T.hlNew, 'hln'); else if (T.hlNew) put([...T.hlNew].some(id => !T.hl.has(id)) ? new Set([...T.hlNew].filter(id => !T.hl.has(id))) : null, 'hln'); }
@@ -1120,7 +1139,7 @@ function mvText(i) {
 }
 
 /* ---------------- the right panel ---------------- */
-const TRY = [['Propene', 'CC=C', 'HBr'], ['Toluene', 'Cc1ccccc1', 'Br2, FeBr3'], ['Acetone', 'CC(C)=O', 'CH3MgBr then H3O+'], ['Ethanal', 'CC=O', 'dil. NaOH'], ['Cyclohexanol', 'OC1CCCCC1', 'conc. H2SO4, heat'], ['2-Bromobutane', 'CCC(C)Br', 'alc. KOH'], ['Benzene', 'c1ccccc1', 'CH3COCl, AlCl3'], ['Propyne', 'CC#C', 'HgSO4, dil. H2SO4']];
+const TRY = [['Propene', 'CC=C', 'HBr'], ['Toluene', 'Cc1ccccc1', 'Br2, FeBr3'], ['Acetone', 'CC(C)=O', 'CH3MgBr then H3O+'], ['Ethanal', 'CC=O', 'dil. NaOH'], ['Cyclohexanol', 'OC1CCCCC1', 'conc. H2SO4, heat'], ['2-Bromobutane', 'CCC(C)Br', 'alc. KOH'], ['Benzene', 'c1ccccc1', 'CH3COCl, AlCl3'], ['Propyne', 'CC#C', 'HgSO4, dil. H2SO4'], ['Ethanoic acid + ethanol', 'CC(=O)O.CCO', 'conc. H2SO4, heat'], ['Benzaldehyde + acetone', 'O=Cc1ccccc1.CC(C)=O', 'dil. NaOH, heat'], ['Butadiene + ethene', 'C=CC=C.C=C', 'heat'], ['Ethanoyl chloride + aniline', 'CC(=O)Cl.Nc1ccccc1', 'pyridine']];
 function panelIndex() { if (!S.chain.length) return -1; return S.active >= 0 && S.active < S.chain.length ? S.active : S.chain.length - 1; }
 function lev(a, b) { const m = a.length, n = b.length; if (!m) return n; if (!n) return m; let p = Array.from({ length: n + 1 }, (_, j) => j); for (let i = 1; i <= m; i++) { const c = [i]; for (let j = 1; j <= n; j++) c[j] = Math.min(p[j] + 1, c[j - 1] + 1, p[j - 1] + (a[i - 1] === b[j - 1] ? 0 : 1)); p = c; } return p[n]; }
 function closest(text) { const q = normRg(text); return rgCands().map(c => [lev(q, c.k), c]).filter(([d, c]) => d <= Math.max(2, q.length / 3)).sort((x, y) => x[0] - y[0]).slice(0, 5).map(x => x[1].v); }
@@ -1184,12 +1203,14 @@ function showFischer(i, k) {
 function coKey(ar) { return ar.src && ar.src.f ? (S.fragBox || []).map(f => ar.src.f.includes(f.ids[0]) ? 1 : 0).join('') : ''; }
 function coHTML(ar, i) {
   if (!ar.src || !ar.src.f || !S.fragBox || S.fragBox.length < 2) return '';
-  const chips = S.fragBox.map((f, k) => { const on = f.ids.some(id => ar.src.f.includes(id)); const an = analysis(S.mol.sub(f.ids)); return `<button type="button" class="chip${on ? ' on' : ''}" data-co="${i}:${k}" aria-pressed="${on}"><span>${an ? chemHTML(an.formula) : 'compound ' + (k + 1)}</span></button>`; }).join('');
+  const ex = new Set(plusExpand(fragHit(ar.src, S.mol.frags())).flat());
+  const chips = S.fragBox.map((f, k) => { const on = f.ids.some(id => ex.has(id)); const an = analysis(S.mol.sub(f.ids)); return `<button type="button" class="chip${on ? ' on' : ''}" data-co="${i}:${k}" aria-pressed="${on}"><span>${an ? chemHTML(an.formula) : 'compound ' + (k + 1)}</span></button>`; }).join('');
   return `<section class="bx-sec bx-co"><h4>Compounds in this reaction</h4><p class="ex">Each arrow reacts the compound it starts from. Add another drawn compound to make them react together.</p><div class="bx-chipset">${chips}</div></section>`;
 }
 function toggleCo(i, k) {
   const ar = S.chain[i]; const f = S.fragBox && S.fragBox[k]; if (!ar || !f || !ar.src || !ar.src.f) return;
-  const on = f.ids.some(id => ar.src.f.includes(id)); const next = on ? ar.src.f.filter(id => !f.ids.includes(id)) : ar.src.f.concat(f.ids);
+  const on = f.ids.some(id => ar.src.f.includes(id)); const joined = !on && new Set(plusExpand(fragHit(ar.src, S.mol.frags())).flat()).has(f.ids[0]); if (joined) { toast('Joined by a + sign: erase the + to take it out'); return; }
+  const next = on ? ar.src.f.filter(id => !f.ids.includes(id)) : ar.src.f.concat(f.ids);
   if (!next.length) { toast('An arrow needs at least one compound'); return; }
   pushUndo(); ar.src = { f: next }; S.cache.delete(ar.key); changed({ noFlight: true });
 }
@@ -1387,6 +1408,95 @@ function hintText() {
   if (h && h.k === 'prod') return 'Product of this arrow · add the next arrow, branch off, or copy it out as a new compound';
   return ({ select: 'Drag atoms to move · drag empty space to box-select · <kbd>Shift</kbd> adds · <kbd>Space</kbd>-drag pans', bond: 'Click an atom to grow · drag for direction (30°, <kbd>Shift</kbd> 15°) · click a bond to change it', chain: 'Drag to draw a zig-zag chain; the bubble counts new carbons', ring: 'Click empty space, an atom (spiro) or a bond (fused) · <kbd>1</kbd> benzene, <kbd>3</kbd>–<kbd>8</kbd> sizes', atom: `Click an atom to make it ${chemHTML(S.atomLabel)} · double-click any atom to type a label`, charge: 'Click an atom to add charge · <kbd>Shift</kbd>-click the opposite sign', erase: 'Click or scrub across atoms and bonds', arrow: 'Drag from the structure to add a reaction arrow, then type the reagent' })[S.tool] || '';
 }
+/* run 41 (NOT WIRED IN YET, see qbench/run41_todo.md): "+" signs joining compounds, names / "A + B" in the structure box, touch pinch/pan, mechanism zoom */
+S.plus = S.plus || [];
+const PLUS_REACH = 5 * BL;
+function plusGroups(fb) {
+  const n = fb.length; const par = Array.from({ length: n }, (_, i) => i); const find = i => (par[i] === i ? i : (par[i] = find(par[i])));
+  for (const p of S.plus || []) { let L = -1, Ld = 1e9, R = -1, Rd = 1e9;
+    fb.forEach((f, k) => { const b = f.box; if (p.y < b[1] - 46 || p.y > b[3] + 46) return; const dl = p.x - b[2]; if (dl >= -14 && dl < Ld && dl < PLUS_REACH) { Ld = dl; L = k; } const dr = b[0] - p.x; if (dr >= -14 && dr < Rd && dr < PLUS_REACH) { Rd = dr; R = k; } });
+    p.ok = L >= 0 && R >= 0 && L !== R; if (p.ok) par[find(L)] = find(R); }
+  return { find };
+}
+function plusExpand(hit) {
+  if (!hit || !hit.length || !S.plus || !S.plus.length || !S.fragBox || !S.pg) return hit;
+  const idx = new Map(); S.fragBox.forEach((f, k) => f.ids.forEach(id => idx.set(id, k)));
+  const roots = new Set(); for (const c of hit) { const k = idx.get(c[0]); if (k != null) roots.add(S.pg.find(k)); }
+  const out = S.fragBox.filter((f, k) => roots.has(S.pg.find(k))).map(f => f.ids); return out.length ? out : hit;
+}
+function pickPlus(wx, wy) { const r = Math.max(13, 16 / Math.max(.5, S.view.k)); let best = null, bd = r; for (const p of S.plus || []) { const d = Math.hypot(wx - p.x, wy - p.y); if (d < bd) { bd = d; best = p; } } return best; }
+function plusSVG() { if (!S.plus || !S.plus.length) return ''; return S.plus.map(p => `<g class="bx-plus${p.ok ? '' : ' lone'}"><circle class="hit" cx="${f1(p.x)}" cy="${f1(p.y)}" r="14"/><path d="M${f1(p.x - 9)},${f1(p.y)}h18M${f1(p.x)},${f1(p.y - 9)}v18"/></g>`).join(''); }
+function placePlus(wx, wy) {
+  layoutScheme(); let x = wx, y = wy; let best = null, bd = 4 * BL;
+  for (const f of S.fragBox || []) { const b = f.box; if (wy < b[1] - 60 || wy > b[3] + 60) continue; const d = wx - b[2]; if (d > -BL && d < bd) { bd = d; best = b; } }
+  if (best) { y = (best[1] + best[3]) / 2; x = Math.max(wx, best[2] + 24); }
+  pushUndo(); S.plus.push({ id: 'p' + (S.nextId++), x, y }); changed();
+  const right = (S.fragBox || []).some(f => f.box[0] > x - 14 && f.box[0] - x < PLUS_REACH && y >= f.box[1] - 46 && y <= f.box[3] + 46);
+  toast(right ? 'Joined: an arrow from either compound now reacts both' : 'Now draw the second compound to the right of the +, or type its name in the box');
+}
+function removePlus(id) { const n = S.plus.length; S.plus = S.plus.filter(p => p.id !== id); if (S.plus.length !== n) { changed({ noFlight: true }); return true; } return false; }
+function splitPlus(text) { const out = []; let cur = '', depth = 0; const t = String(text || '');
+  for (let i = 0; i < t.length; i++) { const ch = t[i]; if (ch === '[') depth++; else if (ch === ']') depth = Math.max(0, depth - 1);
+    if (ch === '+' && depth === 0 && !(t[i - 1] === '(' && t[i + 1] === ')')) { out.push(cur); cur = ''; continue; } cur += ch; }
+  out.push(cur); return out.map(s => s.trim()).filter(Boolean); }
+function molFromText(s) { s = String(s || '').trim(); if (!s) return null; let m = null;
+  const looksSmiles = /^[A-Za-z0-9@+\-\[\]\(\)=#$:.\/\\%*]+$/.test(s) && !/\s/.test(s);
+  if (looksSmiles) { try { m = Chem.fromSmilesMB(s, BL); } catch (e) { m = null; } if (m && m.atoms.size) return m; }
+  try { const N = window.OCName; const smi = N && N.parse(s); if (smi) { m = Chem.fromSmilesMB(smi, BL); if (m && m.atoms.size) return m; } } catch (e) { }
+  return null; }
+function organicParts(m) { const fr = m.frags(); if (fr.length < 2) return [m]; const hasC = ids => ids.some(id => m.atoms.get(id).el === 'C');
+  const groups = []; for (const ids of fr) { if (hasC(ids) || !groups.length) groups.push(ids.slice()); else groups[groups.length - 1].push(...ids); }
+  if (groups.filter(hasC).length < 2) return [m]; return groups.map(ids => m.sub(ids)); }
+function rowOf(mols) { const out = new Chem.Mol(); const plus = []; let x = 0;
+  mols.forEach((m, j) => { const b = m.bbox(); const cy = (b.y0 + b.y1) / 2; if (j) { plus.push({ id: 'p' + (S.nextId++), x: x + 34, y: 0 }); x += 68; } out.merge(m, x - b.x0, -cy); x += (b.x1 - b.x0) + 36; });
+  const bb = out.bbox(); const cx = (bb.x0 + bb.x1) / 2, cy = (bb.y0 + bb.y1) / 2; for (const a of out.atoms.values()) { a.x -= cx; a.y -= cy; } for (const p of plus) { p.x -= cx; p.y -= cy; }
+  return { mol: out, plus }; }
+function readBoardInput(text) { const parts = splitPlus(text); if (!parts.length) return null; const mols = [];
+  for (const p of parts) { const m = molFromText(p); if (!m) return { bad: p }; mols.push(...organicParts(m)); }
+  return mols.length > 1 ? rowOf(mols) : { mol: mols[0], plus: [] }; }
+function addReactant(text) {
+  const t = String(text || '').trim(); if (!t) { toast('Type a name or SMILES first, e.g. acetone or CH3COCl'); return false; }
+  const R = readBoardInput(t); if (!R || R.bad) { toast(`Could not read “${(R && R.bad) || t}”`); return false; }
+  if (!S.mol.atoms.size) { pushUndo(); S.mol = R.mol; S.plus = R.plus; S.chain = []; S.active = -1; changed({ noFlight: true }); fitView(true); return true; }
+  layoutScheme(); let tgt = selFrags();
+  if (!tgt) { const ar = S.chain[panelIndex()]; if (ar && ar.src && ar.src.f) tgt = fragHit(ar.src, S.mol.frags()); }
+  if (!tgt || !tgt.length) { const fr = S.fragBox.slice().sort((a, b) => b.box[2] - a.box[2]); tgt = fr.length ? [fr[0].ids] : null; }
+  if (!tgt) return false;
+  const grp = new Set(plusExpand(tgt).flat()); const bs = S.fragBox.filter(f => f.ids.some(id => grp.has(id))).map(f => f.box);
+  const box = [Math.min(...bs.map(b => b[0])), Math.min(...bs.map(b => b[1])), Math.max(...bs.map(b => b[2])), Math.max(...bs.map(b => b[3]))];
+  const cy = (box[1] + box[3]) / 2; const mb = R.mol.bbox(); const px = box[2] + 22; pushUndo(); const dx = px + 30 - mb.x0, dy = cy - (mb.y0 + mb.y1) / 2;
+  S.mol.merge(R.mol, dx, dy); S.plus.push({ id: 'p' + (S.nextId++), x: px, y: cy }); for (const p of R.plus) S.plus.push({ id: p.id, x: p.x + dx, y: p.y + dy });
+  S.sel.a.clear(); S.sel.b.clear(); changed(); setTimeout(() => ensureSchemeVisible(), 40); toast('Added with a + · an arrow from this group reacts them together'); return true;
+}
+S.ptrs = new Map();
+function touchDown(e) { if (e.pointerType !== 'touch') return false; if (e.isPrimary) { S.ptrs.clear(); S.pinch = null; S.pinchHold = false; } S.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  if (S.ptrs.size >= 2) { const G = S.g; if (G && G.k === 'move' && G.orig) { for (const [id, [x, y]] of G.orig) { const a = S.mol.atoms.get(id); if (a) { a.x = x; a.y = y; } } if (G.undone) S.undo.pop(); }
+    if (G && G.k === 'pmove') { const p = S.plus.find(q => q.id === G.id); if (p) { p.x = G.x0; p.y = G.y0; } }
+    S.g = null; S.ghost = null; S.lastDown = null; const [a, b] = [...S.ptrs.values()]; const r = S.can.getBoundingClientRect();
+    S.pinch = { d0: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), k0: S.view.k, vx0: S.view.x, vy0: S.view.y, mx0: (a.x + b.x) / 2 - r.left, my0: (a.y + b.y) / 2 - r.top };
+    try { S.can.setPointerCapture(e.pointerId); } catch (_) { } cancelAnimationFrame(S.camT); layoutScheme(); drawMol(); drawScheme(); drawHL(); return true; }
+  return !!S.pinchHold; }
+function touchMove(e) { if (e.pointerType !== 'touch' || !S.ptrs.has(e.pointerId)) return false; S.ptrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+  const P = S.pinch; if (!P) return !!S.pinchHold; if (S.ptrs.size < 2) return true;
+  const [a, b] = [...S.ptrs.values()]; const r = S.can.getBoundingClientRect(); const d = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)); const mx = (a.x + b.x) / 2 - r.left, my = (a.y + b.y) / 2 - r.top;
+  const k = clamp(P.k0 * d / P.d0, .3, 4); const wx = (P.mx0 - cw() / 2 - P.vx0) / P.k0, wy = (P.my0 - ch() / 2 - P.vy0) / P.k0;
+  S.view.k = k; S.view.x = mx - cw() / 2 - wx * k; S.view.y = my - ch() / 2 - wy * k; applyCam(); return true; }
+function touchUp(e) { if (e.pointerType !== 'touch') return false; S.ptrs.delete(e.pointerId);
+  if (S.pinch) { if (S.ptrs.size < 2) { S.pinch = null; S.pinchHold = S.ptrs.size > 0; } return true; }
+  if (S.pinchHold) { if (!S.ptrs.size) S.pinchHold = false; return true; } return false; }
+MV.z = { k: 1, x: 0, y: 0 };
+function mvZoomReset() { MV.z = { k: 1, x: 0, y: 0 }; if (MV.box) setVB(MV.box); }
+function bindMvZoom(root) { const ptr = new Map(); let pz = null, drag = null, lastTap = 0; const svgOf = e => e.target.closest && e.target.closest('.bx-mvs');
+  root.addEventListener('pointerdown', e => { const s = svgOf(e); if (!s) return; ptr.set(e.pointerId, { x: e.clientX, y: e.clientY }); try { s.setPointerCapture(e.pointerId); } catch (_) { }
+    if (ptr.size === 2) { const [a, b] = [...ptr.values()]; pz = { d0: Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)), k0: MV.z.k }; drag = null; e.preventDefault(); return; }
+    const now = performance.now(); if (now - lastTap < 320) { mvZoomReset(); lastTap = 0; return; } lastTap = now;
+    if (MV.z.k > 1.001) { drag = { x: e.clientX, y: e.clientY, zx: MV.z.x, zy: MV.z.y, w: s.clientWidth || 1, vb: MV.vb }; e.preventDefault(); } });
+  root.addEventListener('pointermove', e => { if (!ptr.has(e.pointerId)) return; ptr.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    if (pz && ptr.size >= 2) { const [a, b] = [...ptr.values()]; const d = Math.max(20, Math.hypot(a.x - b.x, a.y - b.y)); MV.z.k = clamp(pz.k0 * d / pz.d0, 1, 6); if (MV.box) setVB(MV.box); e.preventDefault(); return; }
+    if (drag && drag.vb) { const sc = drag.vb[2] / drag.w; MV.z.x = drag.zx - (e.clientX - drag.x) * sc; MV.z.y = drag.zy - (e.clientY - drag.y) * sc; if (MV.box) setVB(MV.box); e.preventDefault(); } });
+  const end = e => { ptr.delete(e.pointerId); if (ptr.size < 2) pz = null; if (!ptr.size) drag = null; };
+  root.addEventListener('pointerup', end); root.addEventListener('pointercancel', end);
+  root.addEventListener('wheel', e => { const s = svgOf(e); if (!s || !(e.ctrlKey || e.metaKey || MV.z.k > 1.001)) return; e.preventDefault(); MV.z.k = clamp(MV.z.k * Math.exp(-e.deltaY * .0025), 1, 6); if (MV.z.k <= 1.001) MV.z = { k: 1, x: 0, y: 0 }; if (MV.box) setVB(MV.box); }, { passive: false }); }
 
 /* ---------------- icons ---------------- */
 const sv = (d, extra = '') => `<svg viewBox="0 0 20 20" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"${extra}>${d}</svg>`;
@@ -1417,7 +1527,7 @@ const ICON = {
 const ringIcon = n => { if (n === 'benz') return sv('<path d="M10 2.8 16.2 6.4v7.2L10 17.2 3.8 13.6V6.4z"/><circle cx="10" cy="10" r="3.3"/>'); const k = +n; const R = 7.2; let p = ''; for (let i = 0; i < k; i++) { const t = -Math.PI / 2 + (k === 4 || k === 8 ? Math.PI / k : 0) + i * TAU / k; p += (i ? 'L' : 'M') + f1(10 + R * Math.cos(t)) + ',' + f1(10.4 + R * Math.sin(t)); } return sv(`<path d="${p}z"/>`); };
 const bondIcon = t => sv({ single: '<path d="M4 15.5 16 4.5"/>', double: '<path d="M3 13.8 14.4 3.4M5.6 16.6 17 6.2"/>', triple: '<path d="M2.6 13 13.6 3M4.3 14.9 15.6 4.5M6 16.8 17 6.8"/>', wedge: '<path d="M3.6 16.4 15 3.6l2 2z" fill="currentColor"/>', hash: '<path d="M4.6 15.3l.6.7M7 12.6l1.3 1.3M9.4 10l1.9 1.9M11.8 7.4l2.6 2.5M14.2 4.8l3 3"/>' }[t]);
 
-const TOOLS = [['select', 'Select & move', 'V'], ['bond', 'Bond', 'B'], ['chain', 'Chain', 'Z'], ['ring', 'Ring', 'R'], ['atom', 'Atom label', 'T'], ['charge', 'Charge', 'Q'], ['erase', 'Eraser', 'E'], ['arrow', 'Reaction arrow', 'A']];
+const TOOLS = [['select', 'Select & move', 'V'], ['bond', 'Bond', 'B'], ['chain', 'Chain', 'Z'], ['ring', 'Ring', 'R'], ['atom', 'Atom label', 'T'], ['charge', 'Charge', 'Q'], ['erase', 'Eraser', 'E'], ['plus', 'Plus: react compounds together', '+'], ['arrow', 'Reaction arrow', 'A']];
 const TEMPLATES = [
   ['Alkenes & alkynes', [['Propene', 'CC=C'], ['2-Methylpropene', 'CC(C)=C'], ['But-2-ene', 'CC=CC'], ['Cyclohexene', 'C1CCC=CC1'], ['Buta-1,3-diene', 'C=CC=C'], ['Propyne', 'CC#C'], ['But-1-yne', 'CCC#C']]],
   ['Halides, alcohols, ethers', [['Bromoethane', 'CCBr'], ['2-Bromobutane', 'CCC(C)Br'], ['tert-Butyl bromide', 'CC(C)(C)Br'], ['Ethanol', 'CCO'], ['Propan-2-ol', 'CC(C)O'], ['tert-Butanol', 'CC(C)(C)O'], ['Cyclohexanol', 'OC1CCCCC1'], ['tert-Butyl methyl ether', 'COC(C)(C)C']]],
@@ -1441,8 +1551,10 @@ function renderCtx() {
   if (T === 'charge') h += seg([['+', ICON.plus, 'Positive (Shift-click: negative)'], ['-', ICON.minus, 'Negative'], ['rad', '<span class="dot">•</span>', 'Radical']], S.chargeMode, 'cm');
   if (T === 'chain') h += '<span class="faint">drag from an atom or empty space</span>';
   if (T === 'erase') h += '<span class="faint">click, or hold and scrub</span>';
+  if (T === 'plus') h += '<span class="faint">tap right of a compound, then draw the next one</span><div class="bx-addr"><input spellcheck="false" autocomplete="off" placeholder="or type it: acetone, CH3COCl…" aria-label="Second reactant"><button type="button" class="bx-b" data-act="addr">Add</button></div>';
   if (T === 'arrow') h += `<div class="bx-quick">${POPULAR.slice(0, 9).map(v => `<button type="button" class="chip" data-rg="${esc(v)}"><span>${chemHTML(v)}</span></button>`).join('')}</div>`;
   o.innerHTML = h;
+  const ai = o.querySelector('.bx-addr input'); if (ai) ai.addEventListener('keydown', e => { e.stopPropagation(); if (e.key === 'Enter') { e.preventDefault(); if (addReactant(ai.value)) ai.value = ''; } if (e.key === 'Escape') ai.blur(); });
 }
 function helpOpen() { const h = S.el && S.el.querySelector('.bx-help'); return h && !h.hidden; }
 function toggleHelp(v) { const h = S.el.querySelector('.bx-help'); h.hidden = v == null ? !h.hidden : !v; }
@@ -1508,7 +1620,7 @@ function mount(el) {
     <header class="bx-ctx"><div class="bx-opts"></div><div class="bx-right">
       <div class="bx-menu"><button type="button" class="bx-b" data-act="stmenu" aria-haspopup="true" title="View: animations, sidebar, stereo marks">${ICON.stereo}<span>View</span></button><div class="bx-pop bx-stpop" hidden>${stPopHTML()}</div></div>
       <div class="bx-menu"><button type="button" class="bx-b" data-act="tpl" aria-haspopup="true">${ICON.tpl}<span>Templates</span></button><div class="bx-pop bx-tplpop" hidden>${TEMPLATES.map(([g, items]) => `<div class="grp"><div class="gh">${esc(g)}</div>${items.map(([n, s]) => `<button type="button" data-smi="${esc(s)}">${esc(n)}</button>`).join('')}</div>`).join('')}</div></div>
-      <label class="bx-smi" title="SMILES of the drawn structure. Paste one and press Enter."><span>SMILES</span><input spellcheck="false" autocomplete="off" placeholder="paste SMILES, Enter"></label>
+      <label class="bx-smi" title="SMILES or a name of the structure; write A + B for two reactants. Press Enter."><span>Structure</span><input spellcheck="false" autocomplete="off" placeholder="SMILES or name · A + B"></label>
       <button type="button" class="bx-b ic" data-act="copy" title="Copy SMILES · Ctrl+C" aria-label="Copy SMILES">${ICON.copy}</button>
       <button type="button" class="bx-b ic" data-act="help" title="Shortcuts · ?" aria-label="Shortcuts">${ICON.help}</button><button type="button" class="bx-b ic on" data-act="panel" title="Show / hide the mechanism sidebar · M" aria-label="Toggle mechanism sidebar">${ICON.side}</button></div></header>
     <div class="bx-can" tabindex="0" aria-label="Chemistry board">
@@ -1517,7 +1629,7 @@ function mount(el) {
       <div class="bx-empty" hidden><div class="in"><h3>Blank board</h3><p>Press <kbd>B</kbd> and click to draw bonds, <kbd>R</kbd> for rings, or start from a structure:</p><div class="bx-chipset">${['Propene', 'Toluene', 'Ethanal', 'Propanone', 'Cyclohexanol', 'Benzoic acid', 'Aniline', 'Propyne'].map(n => { const t = TEMPLATES.flatMap(g => g[1]).find(x => x[0] === n); return `<button type="button" class="chip" data-smi="${esc(t[1])}">${esc(n)}</button>`; }).join('')}</div></div></div>
       <div class="bx-load"><span></span>Loading the chemistry engine…</div>
       <div class="bx-help" hidden><div class="hd"><h3>Board shortcuts</h3><button type="button" class="bx-b ic" data-act="help" aria-label="Close">×</button></div><div class="cols">
-        <div><h4>Tools</h4><p><kbd>V</kbd> select · <kbd>B</kbd> bond · <kbd>Z</kbd> chain · <kbd>R</kbd> ring · <kbd>T</kbd> label · <kbd>Q</kbd> charge · <kbd>E</kbd> erase · <kbd>A</kbd> arrow</p><p>Bond tool: <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> <kbd>W</kbd> <kbd>H</kbd> pick the type. Ring tool: <kbd>1</kbd> benzene, <kbd>3</kbd>–<kbd>8</kbd>.</p></div>
+        <div><h4>Tools</h4><p><kbd>V</kbd> select · <kbd>B</kbd> bond · <kbd>Z</kbd> chain · <kbd>R</kbd> ring · <kbd>T</kbd> label · <kbd>Q</kbd> charge · <kbd>E</kbd> erase · <kbd>+</kbd> plus (react two compounds) · <kbd>A</kbd> arrow</p><p>Phone: pinch to zoom, two fingers or a finger on empty space to pan, a finger on a compound drags it.</p><p>Bond tool: <kbd>1</kbd><kbd>2</kbd><kbd>3</kbd> <kbd>W</kbd> <kbd>H</kbd> pick the type. Ring tool: <kbd>1</kbd> benzene, <kbd>3</kbd>–<kbd>8</kbd>.</p></div>
         <div><h4>Hover an atom</h4><p><kbd>C</kbd> <kbd>N</kbd> <kbd>O</kbd> <kbd>S</kbd> <kbd>F</kbd> <kbd>P</kbd> <kbd>H</kbd>, <kbd>L</kbd> Cl, <kbd>B</kbd> Br, <kbd>I</kbd> iodine · <kbd>+</kbd> <kbd>−</kbd> charge · <kbd>1</kbd>–<kbd>3</kbd> grow a bond · <kbd>↵</kbd> or double-click to type OH, NO2, COOH…</p><h4>Hover a bond</h4><p><kbd>1</kbd> <kbd>2</kbd> <kbd>3</kbd> order · <kbd>W</kbd> wedge · <kbd>H</kbd> hash</p></div>
         <div><h4>Board</h4><p><kbd>Ctrl</kbd><kbd>Z</kbd>/<kbd>Y</kbd> undo/redo · <kbd>Ctrl</kbd><kbd>A</kbd> select all · <kbd>Del</kbd> delete · arrows nudge · <kbd>Ctrl</kbd><kbd>Shift</kbd><kbd>K</kbd> tidy · <kbd>Ctrl</kbd><kbd>C</kbd> copy SMILES · <kbd>F</kbd> fit · wheel zooms · <kbd>Space</kbd>/right-drag pans</p><p>Mechanism: <kbd>←</kbd> <kbd>→</kbd> step through when nothing is selected.</p><p><kbd>M</kbd> sidebar · <kbd>N</kbd> next arrow from the active product · <kbd>Ctrl</kbd><kbd>D</kbd> duplicate · <kbd>*</kbd> stereocentres</p></div></div></div>
     </div>
@@ -1530,7 +1642,8 @@ function mount(el) {
   const pillEl = el.querySelector('.bx-pill'); pillEl.addEventListener('pointerenter', () => { S.overPill = true; }); pillEl.addEventListener('pointerleave', () => { S.overPill = false; S.pillHold = null; placeOverlays(); });
   const can = S.can;
   can.addEventListener('pointerdown', onDown); can.addEventListener('pointermove', onMove); can.addEventListener('pointerup', onUp);
-  can.addEventListener('pointercancel', () => { S.g = null; S.ghost = null; drawHL(); });
+  can.addEventListener('pointercancel', e => { touchUp(e); S.g = null; S.ghost = null; S.can.classList.remove('panning'); drawHL(); });
+  bindMvZoom(el);
   can.addEventListener('pointerleave', () => { if (!S.g) { S.hover = null; S.ghost = null; if (S.prodHover >= 0 && !document.querySelector('.bx-pill:hover')) { S.prodHover = -1; drawScheme(); placeOverlays(); } drawHL(); updateStatus(); } });
   can.addEventListener('wheel', onWheel, { passive: false }); can.addEventListener('contextmenu', e => e.preventDefault());
   can.addEventListener('paste', e => { const t = (e.clipboardData && e.clipboardData.getData('text') || '').trim(); if (t && !/\s/.test(t)) { e.preventDefault(); if (loadSmiles(t)) toast('Pasted structure · Ctrl+Z to undo'); } });
@@ -1565,6 +1678,7 @@ function mount(el) {
     const a = d.act;
     if (a === 'undo') undo(); else if (a === 'redo') redo(); else if (a === 'clear') clearBoard(); else if (a === 'tidy') tidy(); else if (a === 'fliph') flip('h'); else if (a === 'flipv') flip('v'); else if (a === 'all') selectAll(); else if (a === 'mirror') mirrorSel(); else if (a === 'panel') togglePanel(); else if (a === 'clrarrows') clearArrows(); else if (a === 'dup') duplicateSel(); else if (a === 'fischer') fischerSel();
     else if (a === 'stmenu') { const p = el.querySelector('.bx-stpop'); el.querySelector('.bx-tplpop').hidden = true; p.hidden = !p.hidden; }
+    else if (a === 'addr') { const ai = el.querySelector('.bx-addr input'); if (ai && addReactant(ai.value)) ai.value = ''; }
     else if (a === 'copy') copySmiles(); else if (a === 'help') toggleHelp(); else if (a === 'fit') fitView(); else if (a === 'zin') zoomAt(1.25, cw() / 2, ch() / 2); else if (a === 'zout') zoomAt(.8, cw() / 2, ch() / 2);
     else if (a === 'tpl') { const p = el.querySelector('.bx-tplpop'); el.querySelector('.bx-stpop').hidden = true; p.hidden = !p.hidden; }
   });
@@ -1592,7 +1706,7 @@ function boardSetup(r) {
   return { main, rg };
 }
 function openReaction(r) {
-  const go0 = () => { const { main, rg } = boardSetup(r); loadSmiles(main, { reagents: [rg || ''], flight: true }); if (!rg) setTimeout(() => openReagentEditor(0), 300); };
+  const go0 = () => { const bs = boardSetup(r); const main = r.added ? (r.rxn || '').split('>')[0] : bs.main; const rg = r.board || bs.rg; loadSmiles(main, { reagents: [rg || ''], flight: true }); if (!rg) setTimeout(() => openReagentEditor(0), 300); };
   if (S.rd) go0(); else S.pending = go0;
 }
 function openReactionOld(r) {
