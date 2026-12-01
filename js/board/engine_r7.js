@@ -10,6 +10,27 @@ const relay = m => { const t = m.clone(); try { C.relayout(t, BL); } catch (e) {
 const HALS = ['F', 'Cl', 'Br', 'I'];
 function key(m) { try { const c = C.canon(m); const mol = C.RD.get_mol(c.replace(/[\/\\]/g, '').replace(/@+/g, '')); const k = mol.get_smiles(); mol.delete(); return k; } catch (e) { return null; } }
 function validSteps(o) { return (o.steps || []).every(s => { try { return C.isValid(s.L) && (!s.R || C.isValid(s.R)); } catch (e) { return false; } }); }
+/* run 42b: an arrow version is only used if it is a REAL mechanism: every arrowed step's arrows turn L into R, nothing
+   changes silently between steps, it starts from the structure it was given and its last frame shows the product */
+function realMech(m, o2) {
+  const st = o2.steps || []; if (!st.length) return 'no steps';
+  const hT = (x, id) => { try { return hTot(x, id); } catch (e) { return -1; } };
+  for (const s of st) { if (!(s.arrows || []).length || !s.R) continue;
+    if (s.arrows.some(a => (a.s || []).slice().sort().join() === (a.t || []).slice().sort().join())) return 'no-op arrow';
+    try { const t = s.L.clone(); E.applyArrows(t, s.arrows); if (key(t) !== key(s.R)) return 'arrows do not give the next frame'; } catch (e) { return 'arrows threw'; } }
+  for (let i = 0; i + 1 < st.length; i++) { const R = st[i].R, L = st[i + 1].L; if (!R || !L) continue;
+    const kd = []; /* bond-order-only differences: allowed when they are just another Kekule drawing of the same molecule */
+    for (const a of R.atoms.values()) { if (a.el === 'H' || !L.atoms.has(a.id)) continue; const b = L.atoms.get(a.id); if (b.el !== a.el || (a.chg || 0) !== (b.chg || 0) || (a.rad || 0) !== (b.rad || 0) || hT(R, a.id) !== hT(L, a.id)) return 'silent change between steps ' + i + ': ' + a.el + a.id;
+      for (const n of R.nbrs(a.id)) { if (R.atoms.get(n).el === 'H') continue; const bb = L.atoms.has(n) ? L.bondBetween(a.id, n) : null; if (!L.atoms.has(n) || !bb) return 'silent bond cut between steps ' + i + ': ' + a.el + a.id + '-' + n; if (bb.o !== R.bondBetween(a.id, n).o) kd.push(a.id); }
+      for (const n of L.nbrs(a.id)) { if (L.atoms.get(n).el === 'H') continue; if (!R.atoms.has(n) || !R.bondBetween(a.id, n)) return 'silent bond added between steps ' + i + ': ' + a.el + a.id + '-' + n; } }
+    for (const x of new Set(kd)) { let k1 = null, k2 = null; try { k1 = key(R.sub(E.fragIds(R, x))); k2 = key(L.sub(E.fragIds(L, x))); } catch (e) { } if (!k1 || k1 !== k2) return 'silent bond-order change between steps ' + i + ' at atom ' + x; } }
+  const sk = (x, hv) => { const ids = []; for (const a of x.atoms.values()) { if (a.el !== 'H') { if (hv.has(a.id)) ids.push(a.id); } else { const nb = x.nbrs(a.id); if (nb.length === 1 && hv.has(nb[0])) ids.push(a.id); } } try { return key(x.sub(ids)); } catch (e) { return null; } };
+  const L0 = st[0].L; if (L0) { let any = false; const lk = new Set(L0.frags().map(f => sk(L0, new Set(f.filter(id => L0.atoms.get(id).el !== 'H')))));
+    for (const f of m.frags()) { const hv = f.filter(id => m.atoms.get(id).el !== 'H'); const fk = sk(m, new Set(hv)); const pres = hv.filter(id => L0.atoms.has(id) && L0.atoms.get(id).el === m.atoms.get(id).el); if ((pres.length === hv.length && sk(L0, new Set(hv)) === fk) || lk.has(fk)) any = true; }
+    if (!any) return 'does not start from the given structure'; }
+  const last = st.filter(x => x.R).slice(-1)[0]; if (last) { const want = key(o2.product); const ks = last.R.frags().map(f => { try { return key(E.cleanProduct(last.R, f)); } catch (e) { return null; } }); if (!ks.includes(want)) return 'last frame does not show the product'; }
+  return null;
+}
 function wrap(id, build) {
   const r = E.REC.find(x => x.id === id); if (!r) return; const run0 = r.run;
   r.run = function (m, c, all, k) {
@@ -19,7 +40,10 @@ function wrap(id, build) {
       if (!o2 || !o2.product) { if (!(o.steps || []).some(st => (st.arrows || []).length)) why('builder returned nothing'); }
       else if (key(o2.product) !== key(o.product)) why('product differs: ' + key(o2.product) + ' vs ' + key(o.product));
       else if (!validSteps(o2)) why('invalid step ' + o2.steps.findIndex(s => { try { return !(C.isValid(s.L) && (!s.R || C.isValid(s.R))); } catch (e) { return true; } }));
-      else return Object.assign({}, o, { steps: o2.steps, product: o2.product, arrowed: true }); }
+      else if (realMech(m, o2)) why('not a real mechanism: ' + realMech(m, o2));
+      else { /* run 42b: keep the plain product when it carries stereo (wedges, E/Z) that the arrow frames do not */
+        let prod = o2.product; try { const St = root.Stereo; const iso = x => (St && St.iso ? St.iso(x) : C.canon(x)) || ''; const sp = iso(o.product), sm = iso(o2.product); if (/[@\/\\]/.test(sp) && !/[@\/\\]/.test(sm)) prod = o.product; } catch (e) { }
+        return Object.assign({}, o, { steps: o2.steps, product: prod, arrowed: true }); } }
     catch (e) { why('threw ' + e.message + ' ' + String(e.stack || '').split('\n')[1]); }
     return o;
   };
@@ -32,7 +56,16 @@ function flipRing(m, ring) {
   for (const b of bs) b.o = 3 - b.o; return true;
 }
 /* make the ring bond a–b a double bond by choosing the other Kekulé structure of an isolated benzene ring */
-function makeDouble(m, a, b) { const bd = m.bondBetween(a, b); if (!bd) return false; if (bd.o === 2) return true; const ring = ringOf6(m, a, b); if (!ring || !isolated(m, ring) || !flipRing(m, ring)) return false; return m.bondBetween(a, b).o === 2; }
+function makeDouble(m, a, b) { /* run 42c: re-assign the Kekule structure of the whole aromatic system (fused rings too) so that a=b is double */
+  const bd = m.bondBetween(a, b); if (!bd) return false; if (bd.o === 2) return true;
+  let S; try { S = E.aromSet(m); } catch (e) { return false; } if (!S.has(a) || !S.has(b)) return false;
+  const need = [...S].filter(id => m.bondsOf(id).some(x => x.o === 2 && S.has(m.other(x, id)))); const N = new Set(need); if (!N.has(a) || !N.has(b)) return false;
+  const nb = id => m.nbrs(id).filter(n => N.has(n));
+  const match = new Map([[a, b], [b, a]]); const order = need.filter(id => id !== a && id !== b).sort((x, y) => nb(x).length - nb(y).length);
+  let guard = 0; const go = () => { if (++guard > 20000) return false; const u = order.find(id => !match.has(id)); if (u == null) return true; for (const v of nb(u)) { if (match.has(v)) continue; match.set(u, v); match.set(v, u); if (go()) return true; match.delete(u); match.delete(v); } return false; };
+  if (!go()) return false;
+  for (const id of need) for (const n of nb(id)) { const x = m.bondBetween(id, n); if (x) x.o = match.get(id) === n ? 2 : 1; }
+  return true; }
 const copyXY = (to, from) => { for (const a of to.atoms.values()) { const q = from.atoms.get(a.id); if (q) { a.x = q.x; a.y = q.y; } } };
 const clr = (m, ids) => ids.forEach(id => { const a = m.atoms.get(id); if (a) a.hFix = null; });
 
@@ -122,5 +155,5 @@ wrap('beckmann', (m, o) => {
   mech.steps.push({ L: L1, arrows: [], R: t2.clone(), text: 'Loss of H⁺ gives the imidic acid, which tautomerises (H from O to N): the amide.', cond: [] });
   mech.m = t2; return { steps: mech.steps, product: mech.product() };
 });
-root.EngineR7 = { wrap, makeDouble, key };
+root.EngineR7 = { wrap, makeDouble, key, realMech };
 })(typeof window !== 'undefined' ? window : globalThis);
