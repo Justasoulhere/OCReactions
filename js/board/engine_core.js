@@ -99,7 +99,7 @@ function applyArrows(m, arrows) {
   for (const ar of arrows) {
     const e = ar.f ? 1 : 2;
     if (ar.s.length === 1) { inc(dnb, ar.s[0], -e); if (ar.f) inc(drad, ar.s[0], -1); } else inc(dbo, C.key(ar.s[0], ar.s[1]), -e / 2);
-    if (ar.t.length === 1) { inc(dnb, ar.t[0], e); if (ar.f) inc(drad, ar.t[0], 1); } else inc(dbo, C.key(ar.t[0], ar.t[1]), e / 2);
+    if (ar.t.length === 1) { inc(dnb, ar.t[0], e); if (ar.f) inc(drad, ar.t[0], ar.p ? -1 : 1); } else inc(dbo, C.key(ar.t[0], ar.t[1]), e / 2);
   }
   const dsum = new Map(); const formed = [], broken = [];
   for (const [k, v] of dbo) {
@@ -178,7 +178,7 @@ class Mech {
   dropFrag(id) { if (this.m.atoms.has(id)) this.drop(fragIds(this.m, id)); }
   step(arrows, text, cond, post) {
     const L = this.m.clone();
-    const ar = arrows.map(a => ({ s: a[0], t: a[1], f: !!a[2] }));
+    const ar = arrows.map(a => (a[2] === 2 ? { s: a[0], t: a[1], f: true, p: true } : { s: a[0], t: a[1], f: !!a[2] })); /* run 42c: fish 2 = one electron into a radical centre, pairing it into a lone pair */
     const ch = applyArrows(this.m, ar); fixGeom(this.m, L, ch); if (post) post(); else tidyLongBonds(this.m);
     this.steps.push({ L, arrows: ar, R: this.m.clone(), text: text || '', cond: cond || [] });
     return ch;
